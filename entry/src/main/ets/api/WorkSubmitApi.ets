@@ -1,7 +1,9 @@
 import { http } from '@kit.NetworkKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { SessionManager } from '../auth/SessionManager';
-import { WorkSubmissionForm, WorkAnswer, WorkField } from '../data/WorkDetailModels';
+import { WorkSubmissionForm, WorkAnswer, WorkField, QuestionAttachment } from '../data/WorkDetailModels';
+import { parseHtml } from './WorkHtml';
+import { parseWorkAttachments } from './WorkAttachmentParser';
 import { submissionFields, encodeWorkFields } from './WorkFormParser';
 import { send } from './HttpClient';
 import { isLoginRedirect } from './RedirectRules';
@@ -25,6 +27,23 @@ export function previousSubmission(filesDir: string, form: WorkSubmissionForm): 
   try { return (JSON.parse(fs.readTextSync(path)) as SubmitReceipt).result; }
   catch (_) { return { outcome: 'uncertain', message: '本机提交记录无法读取，请先核实服务端状态，避免重复提交', status: 0, body: '' }; }
 }
+// 锁定的表单只能展示当次回执中的附件。修改答案时产生的新草稿可能尚未提交。
+export function submittedAttachments(filesDir: string, form: WorkSubmissionForm): Record<string, QuestionAttachment[]> {
+  const result: Record<string, QuestionAttachment[]> = {};
+  try {
+    const path: string = directory(filesDir) + '/' + form.key + '.json';
+    const receipt = JSON.parse(fs.readTextSync(path)) as SubmitReceipt;
+    for (const binding of form.bindings) {
+      if (!binding.name) continue;
+      const field = receipt.fields.find((f: WorkField) => f.name === binding.name);
+      if (field) result[binding.questionId] = parseWorkAttachments(parseHtml(field.value));
+    }
+  } catch (_) {
+    // 旧回执缺字段或不可读时，仍可查看详情页返回的附件。
+  }
+  return result;
+}
+
 export function loadWorkDraft(filesDir: string, form: WorkSubmissionForm): WorkAnswer[] {
   const path: string = directory(filesDir) + '/' + form.key + '.draft.json';
   try {

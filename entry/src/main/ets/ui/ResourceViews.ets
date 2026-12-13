@@ -3,12 +3,10 @@ import { fetchChapterResources, fetchCourseResources } from '../api/ResourceApi'
 import { CourseResource, ResourcePage, ResourceRoute } from '../data/ResourceModels';
 import { SessionManager } from '../auth/SessionManager';
 import { PageLoading } from './CoursesView';
-import { common } from '@kit.AbilityKit';
-import { window } from '@kit.ArkUI';
 import { downloadResource } from '../api/ResourceDownload';
 import { cachedResource } from '../api/ResourceCache';
 import { ResourceTypeIcon } from './ResourceTypeIcon';
-import { shareResource } from './ResourceShare';
+import { presentResource } from './ResourceShare';
 import { CourseWork } from '../data/WorkModels';
 import { formatSizeLabel } from '../common/FormatSize';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -112,8 +110,6 @@ export struct ResourceListView {
   @Local private items: CourseResource[] = [];
   @Local private downloading: boolean = false;
   @Local private selectedFile: CourseResource | undefined = undefined;
-  @Local private downloadedPath: string = '';
-  @Local private downloadedBytes: number = 0;
   @Local private rows: ResourceRow[] = [];
   private visible: boolean = false;
   private enc: string = '';
@@ -193,10 +189,9 @@ export struct ResourceListView {
     });
   }
 
-  private async download(item: CourseResource): Promise<void> {
+  private async download(item: CourseResource, share: boolean = false): Promise<void> {
     if (this.downloading) return;
     this.selectedFile = item;
-    this.downloadedPath = '';
     this.downloading = true;
     this.received = 0; this.total = 0; this.downloadError = ''; this.refreshDownloaded();
     let lastUpdate: number = 0;
@@ -212,30 +207,13 @@ export struct ResourceListView {
         }
       });
       if (!this.active) return;
-      this.downloadedPath = result.path;
-      this.downloadedBytes = result.bytes;
-      this.downloading = false;
-      this.refreshDownloaded();
-      await this.shareFile();
+      await presentResource(this.getUIContext(), result, item.name, () => this.active && this.visible, share);
     } catch (error) {
       if (this.active) {
         this.downloadError = (error as Error).message;
         this.getUIContext().getPromptAction().showToast({ message: `下载失败：${this.downloadError}` });
       }
     } finally { if (this.active) { this.downloading = false; this.refreshDownloaded(); } }
-  }
-
-  private async shareFile(): Promise<void> {
-    if (!this.selectedFile || !this.downloadedPath || !this.active) return;
-    try {
-      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const mainWindow: window.Window = await window.getLastWindow(context);
-      // Download completion can arrive after the user leaves this page or backgrounds the app.
-      if (!this.active || !this.visible || !mainWindow.isWindowShowing()) return;
-      await shareResource(context, this.downloadedPath, this.selectedFile.name, this.downloadedBytes);
-    } catch (error) {
-      if (this.active) this.getUIContext().getPromptAction().showToast({ message: `分享失败：${(error as Error).message}，点击已下载卡片重试` });
-    }
   }
 
   build() {
@@ -276,6 +254,9 @@ export struct ResourceListView {
               }.width('100%').padding($r('app.float.ui_space_card'))
                 .backgroundColor($r('app.color.ui_surface')).borderRadius($r('app.float.ui_radius_card'))
                 .onClick(() => { this.open(row.item); })
+                .gesture(LongPressGesture({ repeat: false }).onAction(() => {
+                  if (!row.item.folder && !row.item.work) this.download(row.item, true);
+                }))
                 .enabled(!row.busy)
             }.padding({ left: $r('app.float.ui_space_page'), right: $r('app.float.ui_space_page') })
               .margin({ top: index === 0 ? $r('app.float.ui_space_page_top') : 0,
@@ -290,6 +271,6 @@ export struct ResourceListView {
     }.width('100%').height(LayoutPolicy.matchParent)
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.BOTTOM])
       .backgroundColor($r('app.color.ui_canvas'))
-      .onVisibleAreaChange([0, 1], (visible: boolean) => { this.visible = visible; })
+      .onVisibleAreaChange([0], (visible: boolean) => { this.visible = visible; })
   }
 }

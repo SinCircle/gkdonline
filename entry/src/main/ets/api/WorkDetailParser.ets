@@ -1,5 +1,5 @@
 import { parseWorkUploadPlan } from './WorkUploadParser';
-import { parseWorkAttachments } from './WorkAttachmentParser';
+import { answerImage, parseWorkAttachments } from './WorkAttachmentParser';
 import { parseWorkSubmission } from './WorkFormParser';
 import { WorkDetail, WorkQuestion, QuestionKind, QuestionOption, QuestionAttachment } from '../data/WorkDetailModels';
 import { HtmlNode, parseHtml, hasClass, findNodes, cleanText } from './WorkHtml';
@@ -8,6 +8,35 @@ import { resolveUrl, hostOf } from '../common/UrlUtil';
 
 function invalid(message: string): ApiError { return new ApiError(ApiErrorKind.PARSE, message); }
 function firstClass(node: HtmlNode, name: string): HtmlNode | undefined { return findNodes(node, (n: HtmlNode) => hasClass(n, name))[0]; }
+
+function answerFiles(node: HtmlNode, id: string): QuestionAttachment[] {
+  // 只读页可分多段显示答案。可写页则把富文本放在 textarea 内，即使题型不能编辑也可查看附件。
+  const answer = new HtmlNode();
+  answer.children = findNodes(node, (n: HtmlNode) => hasClass(n, 'stuAnswerContent') || hasClass(n, 'myAnswer'));
+  const field = findNodes(node, (n: HtmlNode) => n.tag === 'textarea' && n.attrs['id'] === 'answer' + id)[0];
+  if (field && field.children[0]?.text) answer.children.push(parseHtml(field.children[0].text));
+  const files = parseWorkAttachments(answer);
+  let index: number = 0;
+  for (const image of findNodes(answer, (n: HtmlNode) => n.tag === 'img')) {
+    const file = answerImage(image.attrs['src'] ?? '', index + 1);
+    if (file && !files.some((f: QuestionAttachment) => f.objectId === file.objectId)) {
+      files.push(file);
+      index++;
+    }
+  }
+  return files;
+}
+
+function feedbackFiles(node: HtmlNode, label: string): QuestionAttachment[] {
+  const comments = new HtmlNode();
+  // ans-cc 也出现在整张试卷上。只收集批语标题同级的正文，避免把学生答案归到教师名下。
+  for (const block of findNodes(node, (n: HtmlNode) => hasClass(n, 'piyu') || hasClass(n, 'borderBox'))) {
+    if (block.children.some((n: HtmlNode) => hasClass(n, 'tit') && cleanText(n).replace(/[：:]$/, '') === label)) {
+      comments.children.push(...block.children.filter((n: HtmlNode) => hasClass(n, 'pcon')));
+    }
+  }
+  return parseWorkAttachments(comments);
+}
 function previousAnswer(node: HtmlNode): string {
   const myAnswer: HtmlNode | undefined = firstClass(node, 'myAnswer');
   if (myAnswer) return cleanText(myAnswer);
@@ -17,8 +46,10 @@ function previousAnswer(node: HtmlNode): string {
   for (const attachment of findNodes(content, (n: HtmlNode) => n.tag === 'iframe')) {
     if (!attachment.attrs['filename']) text += '\n[已有附件尚未识别]';
   }
-  if (findNodes(content, (n: HtmlNode) => ['img', 'svg', 'math'].includes(n.tag)).length) text += '\n[已有答案含图片或公式，暂不支持预览]';
-  return text.trim() ? '我的答案：\n' + text.trim() : (parseWorkAttachments(content).length ? '我的答案：附件' : '我的答案：页面未提供文本答案');
+  if (findNodes(content, (n: HtmlNode) => ['svg', 'math'].includes(n.tag) ||
+    (n.tag === 'img' && !answerImage(n.attrs['src'] ?? '', 1))).length) text += '\n[已有答案含图片或公式，暂不支持预览]';
+  return text.trim() ? '我的答案：\n' + text.trim() : (findNodes(content, (n: HtmlNode) =>
+    n.tag === 'img' || n.attrs['module'] === 'insertAttach').length ? '我的答案：附件' : '我的答案：页面未提供文本答案');
 }
 function kindOf(name: string): QuestionKind {
   switch (name) {
@@ -102,11 +133,12 @@ export function parseWorkDetail(html: string): WorkDetail {
     if (!stem && !images.length && !attachments.length && kind !== QuestionKind.UNSUPPORTED) throw invalid('题干为空或尚未识别');
     questions.push({ id: id, number: number, kind: kind, sourceType: sourceType, points: points,
       stem: stem, options: options, attachments: parseWorkAttachments(content), images: images,
-      answerAttachments: parseWorkAttachments(firstClass(node, 'stuAnswerContent') ?? firstClass(node, 'myAnswer') ?? new HtmlNode()),
+      answerAttachments: answerFiles(node, id), feedbackAttachments: feedbackFiles(node, '教师批语'),
       previousAnswer: previousAnswer(node) });
   }
   const form = parseWorkSubmission(html, questions);
   const serverState: string = cleanText(firstClass(root, 'testTit_status') ?? new HtmlNode());
   return { title: title, description: cleanText(firstClass(root, 'infoHead') ?? firstClass(root, 'ceyan_top') ?? new HtmlNode()), questions: questions,
+    feedbackAttachments: feedbackFiles(root, '作业批语'),
     state: form ? (form.blockedReason ? '未提交 · 含暂不支持的作答内容' : '未提交 · 可作答') : (serverState || pageTitle) + ' · 只读', form: form, upload: form ? parseWorkUploadPlan(html) : undefined };
 }

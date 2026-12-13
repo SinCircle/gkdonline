@@ -1,6 +1,7 @@
 import { preferences } from '@kit.ArkData';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { Course } from './Models';
+import { CourseWork, isSubmittedStatus } from './WorkModels';
 
 const DOMAIN: number = 0x0a01;
 const TAG: string = 'LocalUiStore';
@@ -137,4 +138,21 @@ export class LocalUiStore {
   saveNoticePins(value: Record<string, boolean>): void { this.saveMap('notice_pins_v1', value); }
   readNoticeRead(): Record<string, boolean> { return this.readMap('notice_read_v1'); }
   saveNoticeRead(value: Record<string, boolean>): void { this.saveMap('notice_read_v1', value); }
+
+  // Course.id 已含班级、课程和学生的 cpi，作业编号只在这门课内使用。
+  readWorkRead(courseId: string): Record<string, boolean> {
+    return this.readMap('work_read_v1_' + courseId);
+  }
+
+  setWorkRead(courseId: string, work: CourseWork, read: boolean): Record<string, boolean> {
+    const previous: Record<string, boolean> = this.readWorkRead(courseId);
+    const next: Record<string, boolean> = {};
+    for (const id of Object.keys(previous)) {
+      if (id !== work.id) next[id] = previous[id];
+    }
+    // 只保存与默认值不同的手动标记，未交时撤销已读不影响提交后的默认状态。
+    if (read !== isSubmittedStatus(work.status)) next[work.id] = read;
+    this.saveMap('work_read_v1_' + courseId, next);
+    return next;
+  }
 }

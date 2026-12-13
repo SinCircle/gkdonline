@@ -1,12 +1,11 @@
 import { common } from '@kit.AbilityKit';
-import { window } from '@kit.ArkUI';
 import { QuestionAttachment } from '../data/WorkDetailModels';
 import { CourseResource } from '../data/ResourceModels';
 import { workAttachmentResource } from '../api/WorkAttachmentParser';
 import { prepareWorkAttachment } from '../api/WorkAttachmentApi';
 import { downloadResource } from '../api/ResourceDownload';
 import { cachedResource } from '../api/ResourceCache';
-import { shareResource } from './ResourceShare';
+import { presentResource } from './ResourceShare';
 import { ResourceTypeIcon } from './ResourceTypeIcon';
 
 @ComponentV2
@@ -25,7 +24,7 @@ export struct WorkAttachmentView {
     if (context) this.downloaded = cachedResource(workAttachmentResource(this.file), context.filesDir) !== undefined;
   }
   aboutToDisappear(): void { this.active = false; }
-  private async download(): Promise<void> {
+  private async download(share: boolean = false): Promise<void> {
     if (this.busy) return;
     this.busy = true; this.bytes = 0; this.total = 0; this.failed = false;
     let lastUpdate: number = 0;
@@ -41,14 +40,7 @@ export struct WorkAttachmentView {
       });
       if (!this.active) return;
       this.downloaded = true; this.bytes = result.bytes;
-      try {
-        const mainWindow = await window.getLastWindow(context);
-        if (this.active && this.visible && mainWindow.isWindowShowing()) {
-          await shareResource(context, result.path, item.name, result.bytes);
-        }
-      } catch (error) {
-        if (this.active) this.getUIContext().getPromptAction().showToast({ message: `分享失败：${(error as Error).message}，点击已下载卡片重试` });
-      }
+      await presentResource(this.getUIContext(), result, item.name, () => this.active && this.visible, share);
     } catch (error) {
       if (this.active) {
         this.failed = true;
@@ -81,7 +73,8 @@ export struct WorkAttachmentView {
       }.width('100%')
     }.width('100%').padding($r('app.float.ui_space_content')).backgroundColor($r('app.color.ui_canvas'))
       .borderRadius($r('app.float.ui_radius_card')).alignItems(HorizontalAlign.Start)
-      .onVisibleAreaChange([0.0, 1.0], (visible: boolean) => { this.visible = visible; })
+      .onVisibleAreaChange([0], (visible: boolean) => { this.visible = visible; })
       .onClick(() => { this.download(); })
+      .gesture(LongPressGesture({ repeat: false }).onAction(() => { this.download(true); }))
   }
 }

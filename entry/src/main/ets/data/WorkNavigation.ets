@@ -12,6 +12,8 @@ export interface WorkChanged {
   workId: string;
   courseId: string;
   classId: string;
+  // 本机已读操作可直接更新角标，无需重取作业列表。
+  badgeCount?: number;
 }
 
 export interface PendingWorkLink {

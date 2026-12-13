@@ -5,7 +5,7 @@ import { ApiError, ApiErrorKind } from '../api/errors';
 import { filterCourses } from '../api/CourseParser';
 import { SessionManager, SessionState } from '../auth/SessionManager';
 import { fetchCourseWork } from '../api/WorkApi';
-import { CourseWork } from '../data/WorkModels';
+import { CourseWork, workBadgeCount } from '../data/WorkModels';
 import { WorkChanged, WorkNavigation } from '../data/WorkNavigation';
 import { CourseNote, CourseNotesNavigation, LocalUiStore, NotesResult } from '../data/LocalUiStore';
 
@@ -105,7 +105,18 @@ export struct CoursesView {
       item.courseId === change.courseId && (!change.classId || item.classId === change.classId));
     if (!course) return;
     this.countGeneration[course.id] = (this.countGeneration[course.id] ?? 0) + 1;
+    if (change.badgeCount !== undefined) {
+      this.setBadgeCount(course.id, change.badgeCount);
+      return;
+    }
     this.loadUnfinishedCount(course, this.requestVersion, false);
+  }
+
+  private setBadgeCount(id: string, count: number): void {
+    const next: Record<string, number> = {};
+    for (const key of Object.keys(this.unfinishedCounts)) next[key] = this.unfinishedCounts[key];
+    next[id] = count;
+    this.unfinishedCounts = next;
   }
 
   private syncSession(): void {
@@ -192,10 +203,10 @@ export struct CoursesView {
       if (!context) return;
       const works: CourseWork[] = await fetchCourseWork(course, context.cacheDir);
       if (this.active && version === this.requestVersion && generation === (this.countGeneration[course.id] ?? 0)) {
-        const next: Record<string, number> = {};
-        for (const key of Object.keys(this.unfinishedCounts)) next[key] = this.unfinishedCounts[key];
-        next[course.id] = works.filter((work: CourseWork) => work.status.trim() === '未交').length;
-        this.unfinishedCounts = next;
+        let read: Record<string, boolean> = {};
+        try { read = this.localStore.readWorkRead(course.id); }
+        catch (error) { this.localError = (error as Error).message; }
+        this.setBadgeCount(course.id, workBadgeCount(works, read));
       }
     } catch (error) {
       hilog.warn(DOMAIN, TAG, '作业数读取失败，课程 %{public}s：%{public}s', course.id, (error as Error).message);
@@ -475,7 +486,7 @@ export struct CoursesView {
                     .height($r('app.float.ui_size_badge'))
                     .borderRadius($r('app.float.ui_size_badge'))
                     .textAlign(TextAlign.Center)
-                    .accessibilityText(`${this.unfinishedCounts[course.id]} 个未完成作业`)
+                    .accessibilityText(`${this.unfinishedCounts[course.id]} 个未读且未交的作业`)
                 }
               }
               .width('100%')

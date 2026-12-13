@@ -2,7 +2,7 @@ import { picker } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { copySelectedWorkFile, discardSelectedWorkFile, uploadWorkAttachment, SelectedWorkFile } from '../api/WorkUploadApi';
 import { WorkAttachmentView } from './WorkAttachmentView';
-import { submitWork, loadWorkDraft, saveWorkDraft, previousSubmission, WorkSubmitResult } from '../api/WorkSubmitApi';
+import { submitWork, loadWorkDraft, saveWorkDraft, previousSubmission, submittedAttachments, WorkSubmitResult } from '../api/WorkSubmitApi';
 import { CourseWork } from '../data/WorkModels';
 import { WorkNavigation } from '../data/WorkNavigation';
 import { WorkDetail, WorkQuestion, QuestionKind, QuestionOption, QuestionAttachment, AnswerBinding, AnswerChoice, WorkAnswer, WorkSubmissionForm } from '../data/WorkDetailModels';
@@ -18,7 +18,7 @@ import { ResourceTypeIcon } from './ResourceTypeIcon';
 struct DraftAttachmentRow {
   @Require @Param name: string;
   @Require @Param rowId: string;
-  @Param state: string = 'complete';
+  @Require @Param state: string;
   @Param sent: number = 0;
   @Param total: number = 0;
   @Event onAction: () => void = () => {};
@@ -41,16 +41,11 @@ struct DraftAttachmentRow {
             .color($r('app.color.ui_accent'))
             .style({ strokeWidth: 2, status: this.total > 0 ? ProgressStatus.PROGRESSING : ProgressStatus.LOADING })
             .id('work-upload-progress-' + this.rowId)
-        } else if (this.state === 'failed') {
+        } else {
           Button('重试').width(48).height(32).padding(0).fontSize($r('app.float.ui_text_label'))
             .fontColor($r('app.color.ui_error')).backgroundColor(Color.Transparent)
             .accessibilityText('重试上传 ' + this.name).onClick(() => { this.onAction(); })
             .id('work-upload-retry-' + this.rowId)
-        } else {
-          Button('×').width(40).height(32).padding(0).fontSize($r('app.float.ui_text_card_title'))
-            .fontColor($r('app.color.ui_text_secondary')).backgroundColor(Color.Transparent)
-            .accessibilityText('移除附件 ' + this.name).onClick(() => { this.onAction(); })
-            .id('work-upload-remove-' + this.rowId)
         }
       }.width(56).height(40).justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
     }.width('100%').padding($r('app.float.ui_space_content'))
@@ -68,6 +63,7 @@ export struct QuestionCard {
   @Param editable: boolean = false;
   @Event onAnswer: (value: string) => void = () => {};
   @Param attached: QuestionAttachment[] = [];
+  @Param submittedFiles: QuestionAttachment[] | undefined = undefined;
   @Param uploadEnabled: boolean = false;
   @Param uploadFile: SelectedWorkFile | undefined = undefined;
   @Param uploadFailed: boolean = false;
@@ -82,6 +78,15 @@ export struct QuestionCard {
   @Event onRetryAttachment: () => void = () => {};
   @Event onRemoveAttachment: (id: string) => void = () => {};
   @Local imageFailed: boolean = false;
+  private canEditFiles(): boolean {
+    return this.editable && !!this.binding && !this.binding.reason &&
+      (this.binding.mode === 'text' || this.binding.mode === 'attachment');
+  }
+  private readOnlyFiles(): QuestionAttachment[] {
+    if (this.submittedFiles !== undefined) return this.submittedFiles;
+    if (this.question.answerAttachments.length > 0) return this.question.answerAttachments;
+    return this.binding?.initialAttachments ?? [];
+  }
   private choose(value: string): void {
     if (this.busy || !this.editable) return;
     if (this.binding?.mode === 'multiple') {
@@ -154,23 +159,25 @@ export struct QuestionCard {
       if (!this.editable && this.question.previousAnswer) {
         Text(this.question.previousAnswer).fontSize($r('app.float.ui_text_body')).fontColor($r('app.color.ui_text_secondary'))
       }
-      if (this.question.answerAttachments.length > 0 ||
-        (this.editable && this.binding && !this.binding.reason &&
-          (this.binding.mode === 'text' || this.binding.mode === 'attachment'))) {
+      if (this.canEditFiles() || this.readOnlyFiles().length > 0) {
         Text('我的附件')
           .fontSize($r('app.float.ui_text_label')).fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.ui_text_secondary'))
       }
-      if (!this.editable) {
-        ForEach(this.question.answerAttachments, (file: QuestionAttachment) => {
+      if (!this.canEditFiles()) {
+        ForEach(this.readOnlyFiles(), (file: QuestionAttachment) => {
           WorkAttachmentView({ file: file })
         }, (file: QuestionAttachment) => 'answer:' + file.objectId)
-      }
-      if (this.editable && this.binding && !this.binding.reason &&
-        (this.binding.mode === 'text' || this.binding.mode === 'attachment')) {
+      } else {
         ForEach(this.attached, (file: QuestionAttachment) => {
-          DraftAttachmentRow({ name: file.name, rowId: file.objectId,
-            onAction: () => { this.onRemoveAttachment(file.objectId); } })
+          Row() {
+            WorkAttachmentView({ file: file }).layoutWeight(1)
+            Button('×').width(40).height(40).padding(0).fontSize($r('app.float.ui_text_card_title'))
+              .fontColor($r('app.color.ui_text_secondary')).backgroundColor(Color.Transparent)
+              .enabled(!this.busy).accessibilityText('移除附件 ' + file.name)
+              .onClick(() => { this.onRemoveAttachment(file.objectId); })
+              .id('work-upload-remove-' + file.objectId)
+          }.width('100%').id('draft-attachment-row-' + file.objectId)
         }, (file: QuestionAttachment) => 'draft:' + this.question.id + ':' + file.objectId)
         if (this.uploadFile) {
           DraftAttachmentRow({ name: this.uploadFile.name, rowId: this.question.id,
@@ -178,8 +185,14 @@ export struct QuestionCard {
             onAction: () => { this.onRetryAttachment(); } })
         }
       }
-      if (this.editable && this.binding && !this.binding.reason &&
-        (this.binding.mode === 'text' || this.binding.mode === 'attachment')) {
+      if (this.question.feedbackAttachments.length > 0) {
+        Text('教师批语附件').fontSize($r('app.float.ui_text_label')).fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ui_text_secondary'))
+        ForEach(this.question.feedbackAttachments, (file: QuestionAttachment) => {
+          WorkAttachmentView({ file: file })
+        }, (file: QuestionAttachment) => 'feedback:' + file.objectId)
+      }
+      if (this.canEditFiles()) {
         if (this.recording) {
           Row({ space: $r('app.float.ui_space_content') }) {
             Text('录音中').fontSize($r('app.float.ui_text_label')).fontColor($r('app.color.ui_accent')).layoutWeight(1)
@@ -224,6 +237,7 @@ export struct WorkDetailView {
   @Local private failure: string = '';
   @Local private loginRequired: boolean = false;
   @Local private answers: WorkAnswer[] = [];
+  @Local private submittedFiles: Record<string, QuestionAttachment[]> = {};
   @Local private submitting: boolean = false;
   @Local private confirming: boolean = false;
   @Local private feedback: string = '';
@@ -277,15 +291,21 @@ export struct WorkDetailView {
   }
   private restoreSubmission(form: WorkSubmissionForm): void {
     this.revisionIndex = 0;
+    let latestForm: WorkSubmissionForm = form;
     let latest: WorkSubmitResult | undefined = previousSubmission(this.filesDir, form);
     for (let index: number = 1; index <= 100; index++) {
-      const revision: WorkSubmitResult | undefined = previousSubmission(this.filesDir, this.revisionForm(form, index));
+      const revisionForm = this.revisionForm(form, index);
+      const revision: WorkSubmitResult | undefined = previousSubmission(this.filesDir, revisionForm);
       if (!revision) break;
       this.revisionIndex = index;
-      if (['success', 'pending', 'uncertain'].includes(revision.outcome)) latest = revision;
+      if (['success', 'pending', 'uncertain'].includes(revision.outcome)) {
+        latest = revision;
+        latestForm = revisionForm;
+      }
     }
     if (latest && ['success', 'pending', 'uncertain'].includes(latest.outcome)) {
       this.locked = true; this.submissionOutcome = latest.outcome; this.feedback = latest.message;
+      this.submittedFiles = submittedAttachments(this.filesDir, latestForm);
     }
   }
   private statusText(): string {
@@ -340,7 +360,7 @@ export struct WorkDetailView {
         const detail: WorkDetail = page.detail;
         this.detail = detail; this.modifyUrl = page.modifyUrl; this.filesDir = context.filesDir;
         this.failure = ''; this.loginRequired = false;
-        this.locked = false; this.feedback = ''; this.submissionOutcome = '';
+        this.locked = false; this.feedback = ''; this.submissionOutcome = ''; this.submittedFiles = {};
         this.revisionMode = false; this.revisionLoading = false;
         this.submitLogin = false; this.pendingUpload = undefined; this.uploadFailed = false;
         if (detail.form) {
@@ -486,6 +506,7 @@ export struct WorkDetailView {
       this.locked = ['success', 'pending', 'uncertain'].includes(result.outcome);
       if (this.locked) {
         this.submissionOutcome = result.outcome;
+        this.submittedFiles = submittedAttachments(this.filesDir, form);
         if (revising) this.revisionIndex++;
       }
     } catch (error) { if (this.active) this.feedback = (error as Error).message; }
@@ -514,6 +535,13 @@ export struct WorkDetailView {
               Text(this.detail.title).fontSize($r('app.float.ui_text_page_title')).fontWeight(FontWeight.Medium)
               Text(`共 ${this.detail.questions.length} 题`).fontSize($r('app.float.ui_text_label')).fontColor($r('app.color.ui_text_secondary'))
               if (this.detail.description) { Text(this.detail.description).fontSize($r('app.float.ui_text_body')) }
+              if (this.detail.feedbackAttachments.length > 0) {
+                Text('作业批语附件').fontSize($r('app.float.ui_text_label')).fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.ui_text_secondary'))
+                ForEach(this.detail.feedbackAttachments, (file: QuestionAttachment) => {
+                  WorkAttachmentView({ file: file })
+                }, (file: QuestionAttachment) => 'work-feedback:' + file.objectId)
+              }
             }.width('100%').alignItems(HorizontalAlign.Start)
           }.padding({ left: $r('app.float.ui_space_page'), right: $r('app.float.ui_space_page'), top: $r('app.float.ui_space_page_top') })
           if (this.detail.form || this.submittedView()) {
@@ -530,11 +558,12 @@ export struct WorkDetailView {
             }
           }
           ForEach(this.detail.questions, (q: WorkQuestion, index: number) => {
-            ListItem() { QuestionCard({ question: q,
+            ListItem() { QuestionCard({ question: this.detail!.questions[index],
               binding: this.detail?.form?.bindings.find((b: AnswerBinding) => b.questionId === q.id),
               answer: this.answers.find((a: WorkAnswer) => a.questionId === q.id)?.value ?? '',
               editable: !!this.detail?.form && !this.locked, busy: this.submitting || this.confirming || this.uploading || this.picking,
               attached: this.answers.find((a: WorkAnswer) => a.questionId === q.id)?.attachments ?? [],
+              submittedFiles: this.locked ? this.submittedFiles[q.id] : undefined,
               uploadEnabled: !!this.detail?.upload,
               recording: this.recordingQuestion === q.id,
               uploadFile: this.uploadQuestion === q.id ? this.pendingUpload : undefined,
@@ -551,7 +580,7 @@ export struct WorkDetailView {
               onAnswer: (value: string) => { this.updateAnswer(q.id, value); } }) }
               .padding({ left: $r('app.float.ui_space_page'), right: $r('app.float.ui_space_page') })
               .margin({ top: $r('app.float.ui_space_list'), bottom: index === this.detail!.questions.length - 1 ? $r('app.float.ui_space_page') : 0 })
-          }, (q: WorkQuestion) => q.id)
+          }, (q: WorkQuestion, index: number) => `${index}:${q.id}`)
       }
       }.width('100%').height('100%').edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       }.width('100%').layoutWeight(1).onRefreshing(() => {
