@@ -11,19 +11,19 @@ export interface UploadField { name: string; value: string; }
 interface UploadReceipt { time: string; url: string; fields: UploadField[]; fileName: string; fileBytes: number; status: number; contentType: string; body: string; phase: string; }
 
 export async function copySelectedWorkFile(uri: string, cacheDir: string): Promise<SelectedWorkFile> {
-  const file: fs.File = fs.openSync(uri, fs.OpenMode.READ_ONLY);
   const name: string = new fileUri.FileUri(uri).name;
   const path: string = cacheDir + '/work-upload-' + Date.now().toString() + '-' + safeFileName(name);
+  const file: fs.File = await fs.open(uri, fs.OpenMode.READ_ONLY);
   try {
-    const stat: fs.Stat = fs.statSync(file.fd);
+    const stat: fs.Stat = await fs.stat(file.fd);
     if (!name || stat.size <= 0 || stat.size > 500 * 1024 * 1024) throw new Error('请选择非空且不超过 500 MB 的文件');
     await fs.copyFile(file.fd, path);
-    if (fs.statSync(path).size !== stat.size) throw new Error('选中文件复制不完整');
+    if ((await fs.stat(path)).size !== stat.size) throw new Error('选中文件复制不完整');
     const ext: string = name.split('.').pop()?.toLowerCase() ?? '';
     const mime: string = ext === 'txt' ? 'text/plain' : ext === 'pdf' ? 'application/pdf' : 'application/octet-stream';
     return { path: path, name: name, bytes: stat.size, mime: mime, modified: new Date(stat.mtime * 1000).toString() };
-  } catch (error) { if (fs.accessSync(path)) fs.unlinkSync(path); throw error as Error; }
-  finally { fs.closeSync(file); }
+  } catch (error) { if (await fs.access(path)) await fs.unlink(path); throw error as Error; }
+  finally { await fs.close(file); }
 }
 export function discardSelectedWorkFile(file: SelectedWorkFile): void { if (fs.accessSync(file.path)) fs.unlinkSync(file.path); }
 export function workUploadFields(file: SelectedWorkFile): UploadField[] {

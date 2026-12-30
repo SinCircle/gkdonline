@@ -18,7 +18,7 @@ export async function fetchWorkDetailPage(url: string, cacheDir: string): Promis
   try {
     // GET HTML only. Native transport never evaluates scripts, iframes or form actions.
     await transferFile(target, path, () => {}, () => {}, 8 * 1024 * 1024);
-    const html: string = fs.readTextSync(path);
+    const html: string = await fs.readText(path);
     let detail: WorkDetail;
     try { detail = parseWorkDetail(html); }
     catch (error) {
@@ -35,7 +35,7 @@ export async function fetchWorkDetailPage(url: string, cacheDir: string): Promis
   } catch (error) {
     if (error instanceof ApiError) throw error;
     throw new ApiError(ApiErrorKind.NETWORK, (error as Error).message);
-  } finally { if (fs.accessSync(path)) fs.unlinkSync(path); }
+  } finally { if (await fs.access(path)) await fs.unlink(path); }
 }
 
 export async function fetchWorkDetail(url: string, cacheDir: string): Promise<WorkDetail> {
